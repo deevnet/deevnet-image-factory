@@ -26,9 +26,30 @@ Output in `packer/proxmox/pve-iso/nodes/<host>/` (git-ignored):
 
 | File | Use |
 |---|---|
-| `vmlinuz`, `initrd.img` | PXE pair. Boot with `ramdisk_size=16777216 rw quiet splash=silent proxmox-start-auto-installer` |
-| `proxmox-ve_<ver>-auto-from-iso.iso` | Loaded as a **second initrd named `proxmox.iso`** when PXE booting (GRUB: `newc:proxmox.iso:<path>`), or written to USB as a fallback |
+| `vmlinuz`, `initrd.img` | The installer's kernel and initrd |
+| `initrd-iso.img` | **What PXE boots:** `initrd.img` zero-padded to a 512-byte boundary, followed by a cpio (`newc`) archive holding the node ISO as `/proxmox.iso` |
+| `proxmox-ve_<ver>-auto-from-iso.iso` | The node ISO (answer embedded); write it to USB as a fallback |
 | `answer.toml` | The answer it was built with |
+
+**PXE boots `vmlinuz` and `initrd-iso.img`** with
+`ramdisk_size=16777216 rw quiet splash=silent proxmox-start-auto-installer`. Since PVE 9,
+`prepare-iso --pxe` no longer puts the ISO inside the initrd: the installer looks for it as
+`/proxmox.iso` in the initramfs. The usual way to supply it, a second initrd named with GRUB's
+`newc:` prefix, does not work from the Builder: Fedora's UEFI GRUB has no `newc:`. So the build
+joins it onto the initrd itself. **The padding matters:** without it the kernel stops unpacking at
+the join ("invalid magic") and the installer reports that it cannot find the ISO.
+
+What the node needs to boot it:
+- **About 7 GB of RAM.** The ISO is unpacked into RAM (`ramdisk_size`). Tested in QEMU on the
+  Builder: 5 GB filled the root filesystem, 7 GB installed.
+- **A cold start.** GRUB needs one contiguous block of about 1.8 GB for the initrd. After repeated
+  warm restarts the firmware's memory map can be too fragmented and GRUB fails with "couldn't
+  allocate initrd" until the node is powered off and started again.
+- **HTTP, not TFTP**, for the 1.7 GB initrd: the Builder's GRUB loads it from `(http,<builder>)`.
+
+`deevnet.builder`'s `make hypervisor-install NODE=<host> CONFIRM=<host>` runs this build, publishes
+the pair, arms the node's per-MAC GRUB entry, wakes the node and disarms the entry once the node has
+the whole initrd.
 
 `FIRST_BOOT=<script>` embeds a first-boot hook and enables it in the answer. The container runs with
 `--security-opt label=disable`, so it reads the repository without relabelling it for SELinux.
