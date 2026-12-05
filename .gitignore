@@ -1,5 +1,8 @@
 fedora-*-manifest.json
 
+# Per-node Proxmox installers (make proxmox-pve-node): PXE pair, ISO, answer
+packer/proxmox/pve-iso/nodes/
+
 ###############################################################################
 # Deevnet Image Factory – Git Ignore
 ###############################################################################
