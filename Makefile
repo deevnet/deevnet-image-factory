@@ -130,7 +130,7 @@ PI_PACKER_ARM_CONTAINER := docker.io/mkaczanowski/packer-builder-arm:latest
 # ------------------------------------------------------------
 
 # Proxmox VE ISO source (from artifacts or override)
-PVE_ISO_VERSION ?= 8.4-1
+PVE_ISO_VERSION ?= 9.2-1
 PVE_ISO_FILENAME := proxmox-ve_$(PVE_ISO_VERSION).iso
 PVE_ISO_URL ?= $(ARTIFACT_URL)/isos/proxmox/$(PVE_ISO_FILENAME)
 PVE_ISO_LOCAL := $(CURDIR)/packer/proxmox/pve-iso/$(PVE_ISO_FILENAME)
@@ -163,6 +163,7 @@ PVE_DISK_SERIAL ?=
 # Output paths
 PVE_ISO_OUTPUT_DIR := $(CURDIR)/packer/proxmox/pve-iso/output
 PVE_PXE_OUTPUT_DIR := $(CURDIR)/packer/proxmox/pve-iso/pxe
+PVE_NODE_OUTPUT_DIR := $(CURDIR)/packer/proxmox/pve-iso/nodes
 
 .PHONY: help init validate check clean check-deps check-loop-devices
 .PHONY: pi-bookworm-image pi-resize-image pi-sdr pi-sdr-config pi-compress-image
@@ -177,7 +178,7 @@ PVE_PXE_OUTPUT_DIR := $(CURDIR)/packer/proxmox/pve-iso/pxe
 .PHONY: pve1-env pve2-env pve-env-clean
 .PHONY: proxmox-fedora-pve1 proxmox-fedora-pve2 proxmox-fedora-tenant
 .PHONY: proxmox-pve-iso-container proxmox-pve-iso-zfs proxmox-pve-iso-ext4
-.PHONY: proxmox-pve-iso-http proxmox-pve-pxe proxmox-pve-iso-clean
+.PHONY: proxmox-pve-iso-http proxmox-pve-pxe proxmox-pve-node proxmox-pve-iso-clean
 
 # ------------------------------------------------------------
 # Help
@@ -227,6 +228,7 @@ help:
 	@echo "  proxmox-pve-iso-ext4       Build ISO with embedded ext4+LVM answer file"
 	@echo "  proxmox-pve-iso-http       Build ISO for HTTP answer fetch (PXE-ready)"
 	@echo "  proxmox-pve-pxe            Extract kernel/initrd for PXE boot"
+	@echo "  proxmox-pve-node NODE=<h>  One hypervisor's unattended installer from inventory (PXE pair + ISO)"
 	@echo "  proxmox-pve-iso-clean      Clean PVE ISO build artifacts"
 	@echo ""
 	@echo "Utilities:"
@@ -1355,6 +1357,36 @@ proxmox-pve-pxe: $(PVE_ISO_LOCAL)
 		> "$(PVE_PXE_OUTPUT_DIR)/ipxe-proxmox.ipxe"
 	echo "$(GREEN)✓ PXE artifacts ready in: $(PVE_PXE_OUTPUT_DIR)$(NC)"
 	echo "$(YELLOW)  Upload linux26, initrd, and ipxe-proxmox.ipxe to artifact server$(NC)"
+
+# One hypervisor's unattended installer, every value from the Deevnet inventory
+# (scripts/pve-node-answer): its static address on the wired NIC, its install
+# disk by udev ID_SERIAL, its LVM sizes, a_autoprov's key for root. It holds no
+# secret. Out: packer/proxmox/pve-iso/nodes/<NODE>/ with the PXE pair
+# (vmlinuz, initrd.img with the ISO embedded) and the ISO as a USB fallback.
+# FIRST_BOOT=<script> embeds a first-boot hook and enables it in the answer.
+#
+#   make proxmox-pve-node NODE=dv02hyp003p01
+proxmox-pve-node: $(PVE_ISO_LOCAL)
+	@test -n "$(NODE)" || { echo "$(RED)✗ usage: make proxmox-pve-node NODE=<host> [FIRST_BOOT=<script>]$(NC)"; exit 2; }
+	out="$(PVE_NODE_OUTPUT_DIR)/$(NODE)"
+	rm -rf "$$out" && mkdir -p "$$out"
+	fb_flag=""; fb_mount=(); fb_arg=""
+	if [[ -n "$(FIRST_BOOT)" ]]; then
+		test -f "$(FIRST_BOOT)" || { echo "$(RED)✗ FIRST_BOOT not found: $(FIRST_BOOT)$(NC)"; exit 1; }
+		fb_flag="--first-boot"; fb_mount=(-v "$(abspath $(FIRST_BOOT))":/first-boot.sh:ro); fb_arg="/first-boot.sh"
+	fi
+	echo "$(GREEN)→ Rendering $(NODE)'s answer file from inventory...$(NC)"
+	"$(CURDIR)/scripts/pve-node-answer" $$fb_flag "$(NODE)" > "$$out/answer.in.toml"
+	echo "$(GREEN)→ Building $(NODE)'s installer (PVE $(PVE_ISO_VERSION))...$(NC)"
+	: "label=disable: read the repo in place, without relabeling it for SELinux"
+	podman run --rm --security-opt label=disable \
+		-v "$(CURDIR)/packer/proxmox/pve-iso":/work:ro \
+		-v "$$out":/out:rw \
+		"$${fb_mount[@]}" \
+		$(PVE_ISO_CONTAINER) \
+		-c "/work/build-node.sh /work/$(PVE_ISO_FILENAME) /out/answer.in.toml /out $$fb_arg"
+	rm -f "$$out/answer.in.toml"
+	echo "$(GREEN)✓ $(NODE): $$out$(NC)"
 
 # Clean PVE ISO build artifacts
 proxmox-pve-iso-clean:

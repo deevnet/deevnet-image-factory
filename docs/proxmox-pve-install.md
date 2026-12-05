@@ -2,6 +2,37 @@
 
 Builds customized ISOs for installing **Proxmox VE** (the hypervisor) on bare metal hardware. These ISOs include embedded or HTTP-fetched answer files for fully automated, unattended installation.
 
+## Per-node installer from inventory
+
+**`make proxmox-pve-node NODE=<host>` builds one hypervisor's unattended installer with every
+value taken from the Deevnet inventory.** `scripts/pve-node-answer` renders the answer file (PVE 9
+kebab-case format), and the container validates it and runs `prepare-iso --pxe`:
+
+| Answer | From inventory |
+|---|---|
+| `fqdn` | `<host>.<deevnet_substrate>.<deevnet_root_domain>` |
+| Network: static, on the wired NIC | `env.interfaces.eth0` and its segment's VLAN; NIC picked by `filter.ID_NET_NAME_MAC` from `infrastructure.interfaces.eth0.mac` |
+| Install disk | `proxmox_install_disk_serial` (udev `ID_SERIAL`; on NVMe it ends in `_1`) |
+| LVM sizes, GiB | `proxmox_install_lvm`: `swapsize`, `maxroot`, `maxvz`, `minfree` |
+| Root SSH key | `deevnet_autoprov_ssh_key` |
+
+**The installer holds no secret.** Root's password is locked (`!`) until `deevnet.builder` sets it
+from the node's vault after install, and `mailto` is `root@localhost`, because
+`proxmox_node_notify` routes the node's mail. **The node powers off when the install finishes**
+(`reboot-mode = "power-off"`): its boot order is network first, so it must not boot the installer
+again before its PXE entry is disarmed.
+
+Output in `packer/proxmox/pve-iso/nodes/<host>/` (git-ignored):
+
+| File | Use |
+|---|---|
+| `vmlinuz`, `initrd.img` | PXE pair. Boot with `ramdisk_size=16777216 rw quiet splash=silent proxmox-start-auto-installer` |
+| `proxmox-ve_<ver>-auto-from-iso.iso` | Loaded as a **second initrd named `proxmox.iso`** when PXE booting (GRUB: `newc:proxmox.iso:<path>`), or written to USB as a fallback |
+| `answer.toml` | The answer it was built with |
+
+`FIRST_BOOT=<script>` embeds a first-boot hook and enables it in the answer. The container runs with
+`--security-opt label=disable`, so it reads the repository without relabelling it for SELinux.
+
 ## Prerequisites
 
 1. Build the container with Proxmox tooling (one-time):
@@ -49,7 +80,7 @@ make proxmox-pve-iso-http \
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `PVE_ISO_VERSION` | `8.4-1` | Proxmox VE version |
+| `PVE_ISO_VERSION` | `9.2-1` | Proxmox VE version |
 | `PVE_HOSTNAME` | `pve.local` | Target FQDN |
 | `PVE_TIMEZONE` | `America/New_York` | Timezone |
 | `PVE_COUNTRY` | `us` | Country code |
@@ -62,9 +93,9 @@ make proxmox-pve-iso-http \
 ## Output
 
 ISOs are created in `packer/proxmox/pve-iso/output/`:
-- `proxmox-ve-8.4-1-autoprov-zfs.iso`
-- `proxmox-ve-8.4-1-autoprov-ext4.iso`
-- `proxmox-ve-8.4-1-autoprov-http.iso`
+- `proxmox-ve-9.2-1-autoprov-zfs.iso`
+- `proxmox-ve-9.2-1-autoprov-ext4.iso`
+- `proxmox-ve-9.2-1-autoprov-http.iso`
 
 ## PXE Boot
 
