@@ -761,7 +761,7 @@ pi-backend-config: $(PI_BACKEND_AUTOPROV_IMG)
 	sudo ansible-playbook \
 	  -i "$$INVENTORY" \
 	  "$$PLAYBOOK" \
-	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) pi_backend_inputs=$(PI_BACKEND_INPUTS) pki_tools_src=$(PI_PKI_TOOLS) pki_tools_ref=$$TOOLS_REF"
+	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) pi_backend_inputs=$(PI_BACKEND_INPUTS) pki_tools_src=$(PI_PKI_TOOLS) pki_tools_ref=$$TOOLS_REF apt_dl_limit=$(APT_DL_LIMIT)"
 
 	: "The emulator is a build tool, not part of the owner's image"
 	sudo rm -f "$(PI_BOOKWORM_MNT)/usr/bin/qemu-aarch64-static"
