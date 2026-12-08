@@ -76,8 +76,8 @@ build {
       "chmod 600 /home/a_autoprov/.ssh/authorized_keys",
       "echo 'a_autoprov ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/010_a_autoprov-nopasswd",
       "chmod 440 /etc/sudoers.d/010_a_autoprov-nopasswd",
-      "apt-get update",
-      "apt-get install -y python3 python3-apt"
+      "apt-get -o Acquire::http::Dl-Limit=1500 update",
+      "apt-get -o Acquire::http::Dl-Limit=1500 install -y python3 python3-apt"
     ]
   }
 
