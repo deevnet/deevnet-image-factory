@@ -1,0 +1,262 @@
+---
+# Raspberry Pi stratum 1 NTP image (OFFLINE)
+#
+# A Pi 3/4 whose clock follows a GPS receiver's pulse-per-second (PPS) signal,
+# serving NTP on the LAN. Built for the Adafruit Ultimate GPS breakout:
+#
+#   GPS VIN -> pin 1 (3.3 V)     GPS TX -> pin 10 (GPIO15, RXD)
+#   GPS GND -> pin 6             GPS RX -> pin 8  (GPIO14, TXD)
+#   GPS PPS -> pin 12 (GPIO18)
+#
+# The PPS edge is timestamped by the kernel (pps-gpio, /dev/pps0); gpsd reads the
+# NMEA sentences from the UART and hands chrony the time of day (SHM 0), which
+# only numbers the seconds. NIST is a real fallback, not a cross-check only: a Pi
+# has no RTC, so it needs network time at boot before the GPS has a fix, and it
+# keeps correct (stratum 2) time if the GPS is lost.
+#
+# Runs against a mounted image (chroot_root), like pi-pidp11-config.yml; the
+# Makefile mounts the boot partition at {{ chroot_root }}/boot.
+#
+# Usage (from Makefile): make pi-ntp
+
+- name: Configure Pi stratum 1 NTP image (offline)
+  hosts: localhost
+  connection: local
+  become: true
+  gather_facts: true
+
+  vars:
+    chroot_root: "{{ chroot_root | default(omit) }}"
+    image_name: "pi-ntp-bookworm"
+    marker_file: "{{ chroot_root }}/etc/packer-provisioned"
+    boot_cmdline_txt: "{{ chroot_root }}/boot/cmdline.txt"
+
+    # apt across the core router, throttled (KB/s; 0 = no limit). INC-0005.
+    ntp_apt_dl_limit: "{{ apt_dl_limit | default(0) }}"
+
+    # GPIO the GPS's PPS pin is wired to.
+    ntp_pps_gpio: 18
+
+    # Estimated delay of the GPS's NMEA time after the second it names, seconds.
+    # chrony needs it within half a second to number the PPS pulses; tune it from
+    # `chronyc sourcestats` (NMEA vs PPS) after a day and set the measured value.
+    ntp_nmea_offset: 0.3
+
+    # Who may ask this server for time: private addresses only.
+    ntp_allow:
+      - 10.0.0.0/8
+      - 172.16.0.0/12
+      - 192.168.0.0/16
+
+    # Fallback, and the time at boot before the GPS has a fix.
+    ntp_fallback_servers:
+      - time-a-g.nist.gov
+      - time-b-g.nist.gov
+      - time-a-wwv.nist.gov
+      - time-b-wwv.nist.gov
+
+  pre_tasks:
+    - name: Assert chroot_root provided
+      ansible.builtin.assert:
+        that:
+          - chroot_root is defined
+          - chroot_root | length > 1
+        fail_msg: 'chroot_root must be set (e.g. --extra-vars "chroot_root=/mnt/pi-bookworm-image")'
+
+    - name: Look for the mounted root filesystem
+      ansible.builtin.stat:
+        path: "{{ chroot_root }}/etc/os-release"
+      register: osrel
+
+    - name: Fail if mounted rootfs not found
+      ansible.builtin.assert:
+        that: osrel.stat.exists
+        fail_msg: "No /etc/os-release at {{ chroot_root }} - is the image mounted?"
+
+    - name: Check for Bookworm boot config location
+      ansible.builtin.stat:
+        path: "{{ chroot_root }}/boot/firmware/config.txt"
+      register: boot_firmware_config
+
+    - name: Set boot file paths
+      ansible.builtin.set_fact:
+        boot_config_txt: >-
+          {{ boot_firmware_config.stat.exists
+             | ternary(chroot_root ~ '/boot/firmware/config.txt', chroot_root ~ '/boot/config.txt') }}
+        boot_cmdline_txt: >-
+          {{ boot_firmware_config.stat.exists
+             | ternary(chroot_root ~ '/boot/firmware/cmdline.txt', chroot_root ~ '/boot/cmdline.txt') }}
+
+  tasks:
+    - name: Create marker file
+      ansible.builtin.copy:
+        dest: "{{ marker_file }}"
+        content: |
+          Image: {{ image_name }}
+          Build Date: {{ ansible_date_time.iso8601 }}
+          Ansible Version: {{ ansible_version.full }}
+        mode: "0644"
+
+    # ------------------------------------------------------------
+    # SSH on first boot (same as the other Pi images)
+    # ------------------------------------------------------------
+    - name: Ensure SSH is enabled on first boot (Raspberry Pi OS boot flag)
+      ansible.builtin.file:
+        path: "{{ chroot_root }}/boot/ssh"
+        state: touch
+        mode: "0644"
+
+    - name: Enable ssh.service in the image
+      ansible.builtin.command:
+        cmd: "chroot {{ chroot_root }} systemctl enable ssh"
+      changed_when: true
+
+    # ------------------------------------------------------------
+    # Boot: the full UART for the GPS, the PPS pin
+    # ------------------------------------------------------------
+    - name: Write complete boot config.txt
+      ansible.builtin.copy:
+        dest: "{{ boot_config_txt }}"
+        mode: "0644"
+        content: |
+          # ============================================================
+          # MANAGED BY ANSIBLE - DO NOT EDIT MANUALLY
+          # Changes will be overwritten on next image build
+          # Build Date: {{ ansible_date_time.iso8601 }}
+          # Playbook: pi-ntp-config.yml
+          # ============================================================
+
+          # For more options and information see
+          # http://rptl.io/configtxt
+
+          camera_auto_detect=0
+          display_auto_detect=0
+          auto_initramfs=1
+          arm_64bit=1
+          disable_overscan=1
+
+          # The GPS on the full UART (ttyAMA0): Bluetooth gives it up.
+          enable_uart=1
+          dtoverlay=disable-bt
+
+          # The GPS's pulse-per-second on GPIO{{ ntp_pps_gpio }} -> /dev/pps0
+          dtoverlay=pps-gpio,gpiopin={{ ntp_pps_gpio }}
+
+    - name: Read the kernel command line
+      ansible.builtin.slurp:
+        src: "{{ boot_cmdline_txt }}"
+      register: _cmdline
+
+    - name: Take the serial console off the UART (the GPS owns it)
+      ansible.builtin.copy:
+        dest: "{{ boot_cmdline_txt }}"
+        mode: "0755"
+        # One line ending in a real newline. (A folded scalar with '\n' wrote a
+        # literal backslash-n onto the kernel's last argument.)
+        content: "{{ (_cmdline.content | b64decode | trim) | regex_replace('console=(serial0|ttyAMA0|ttyS0),[0-9]+\\s*', '') | trim }}\n"
+
+    - name: Check the kernel command line is one clean line
+      ansible.builtin.slurp:
+        src: "{{ boot_cmdline_txt }}"
+      register: _cmdline_after
+
+    - name: Fail on a broken command line
+      ansible.builtin.assert:
+        that:
+          - (_cmdline_after.content | b64decode) is regex('^[^\n]+\n$')
+          - (_cmdline_after.content | b64decode) is not search('\\\\n')
+          - (_cmdline_after.content | b64decode) is not search('console=(serial0|ttyAMA0|ttyS0)')
+          - (_cmdline_after.content | b64decode) is search('root=')
+        fail_msg: "cmdline.txt is not one clean line without a serial console: {{ _cmdline_after.content | b64decode }}"
+
+    - name: Stop Bluetooth's modem service asking for the UART
+      ansible.builtin.command:
+        cmd: "chroot {{ chroot_root }} systemctl disable hciuart"
+      register: _hciuart
+      changed_when: _hciuart.rc == 0
+      failed_when: false
+
+    # ------------------------------------------------------------
+    # Packages: chrony (replaces systemd-timesyncd), gpsd, PPS tools
+    # ------------------------------------------------------------
+    - name: Update apt cache inside chroot
+      ansible.builtin.command:
+        cmd: "chroot {{ chroot_root }} /usr/bin/apt-get -o Acquire::http::Dl-Limit={{ ntp_apt_dl_limit }} update"
+      changed_when: false
+
+    - name: Install chrony, gpsd and the PPS tools inside chroot
+      ansible.builtin.command:
+        cmd: >-
+          chroot {{ chroot_root }} /usr/bin/apt-get -o Acquire::http::Dl-Limit={{ ntp_apt_dl_limit }}
+          install -y --no-install-recommends chrony gpsd gpsd-clients pps-tools
+      environment:
+        DEBIAN_FRONTEND: noninteractive
+      changed_when: true
+
+    # ------------------------------------------------------------
+    # gpsd: NMEA from the UART into shared memory for chrony
+    # ------------------------------------------------------------
+    - name: Configure gpsd for the UART GPS
+      ansible.builtin.copy:
+        dest: "{{ chroot_root }}/etc/default/gpsd"
+        mode: "0644"
+        content: |
+          # Managed by pi-ntp-config.yml
+          # -n: poll the GPS from boot, not only when a client connects, so
+          # chrony's SHM 0 always has the time.
+          START_DAEMON="true"
+          DEVICES="/dev/ttyAMA0"
+          GPSD_OPTIONS="-n"
+          USBAUTO="false"
+
+    - name: Start gpsd at boot, not only on a socket connection
+      ansible.builtin.command:
+        cmd: "chroot {{ chroot_root }} systemctl enable gpsd.service"
+      changed_when: true
+
+    # ------------------------------------------------------------
+    # chrony: PPS as the reference, NMEA to number it, NIST as fallback
+    # ------------------------------------------------------------
+    - name: Drop the distribution's pool line
+      ansible.builtin.replace:
+        path: "{{ chroot_root }}/etc/chrony/chrony.conf"
+        regexp: '^(pool\s.*)$'
+        replace: '#\1'
+
+    - name: Write the reference clocks and serving policy
+      ansible.builtin.copy:
+        dest: "{{ chroot_root }}/etc/chrony/conf.d/gps-pps.conf"
+        mode: "0644"
+        content: |
+          # Managed by pi-ntp-config.yml
+          # NMEA from gpsd: numbers the seconds only, never selected on its own.
+          refclock SHM 0 refid NMEA offset {{ ntp_nmea_offset }} delay 0.2 noselect
+          # The kernel-timestamped pulse: the reference.
+          refclock PPS /dev/pps0 lock NMEA refid PPS prefer
+
+          # Step at boot (no RTC on a Pi), then only slew.
+          makestep 1 3
+          rtcsync
+
+          # Serve the LAN.
+          {% for net in ntp_allow %}
+          allow {{ net }}
+          {% endfor %}
+
+    - name: Write the fallback servers
+      ansible.builtin.copy:
+        dest: "{{ chroot_root }}/etc/chrony/sources.d/nist.sources"
+        mode: "0644"
+        content: |
+          # Managed by pi-ntp-config.yml: fallback, and the time at boot.
+          {% for s in ntp_fallback_servers %}
+          server {{ s }}
+          {% endfor %}
+
+    - name: Show what was configured
+      ansible.builtin.debug:
+        msg:
+          - "Image: {{ image_name }}"
+          - "PPS on GPIO{{ ntp_pps_gpio }} -> /dev/pps0; GPS on /dev/ttyAMA0; serial console removed"
+          - "chrony: PPS prefer, NMEA offset {{ ntp_nmea_offset }} s (tune it), NIST fallback"
+          - "Serves: {{ ntp_allow | join(', ') }}"

@@ -168,6 +168,7 @@ PVE_NODE_OUTPUT_DIR := $(CURDIR)/packer/proxmox/pve-iso/nodes
 .PHONY: help init validate check clean check-deps check-loop-devices
 .PHONY: pi-bookworm-image pi-resize-image pi-sdr pi-sdr-config pi-compress-image
 .PHONY: pi-pidp11 pi-bookworm-image-pidp11 pi-resize-image-pidp11 pi-pidp11-config pi-compress-image-pidp11
+.PHONY: pi-ntp pi-bookworm-image-ntp pi-resize-image-ntp pi-ntp-config pi-compress-image-ntp
 .PHONY: vm-backend-arm64 vm-backend-arm64-stage-upstream vm-backend-arm64-publish
 .PHONY: vm-backend vm-backend-stage-upstream vm-backend-inputs vm-backend-base vm-backend-config vm-backend-compress vm-backend-publish
 .PHONY: iso-backend iso-backend-boot iso-backend-payload iso-backend-image iso-backend-publish
@@ -197,6 +198,7 @@ help:
 	@echo "  pi-bookworm-image      Build generic Raspberry Pi Bookworm image (autoprov only)"
 	@echo "  pi-sdr                 Build fully baked Raspberry Pi SDR image (base + offline config)"
 	@echo "  pi-pidp11              Build fully baked Raspberry Pi PiDP-11 image (base + simh)"
+	@echo "  pi-ntp                 Build Raspberry Pi stratum 1 NTP image (GPS PPS + chrony)"
 	@echo "  pi-backend             Build the take-home tenant backend image (MQTT + logs, no Deevnet access)"
 	@echo "  pi-backend-stage-upstream  Stage the arm64 VictoriaLogs/vmauth releases on the artifact server (sudo)"
 	@echo "  pi-backend-publish     Publish the built .img.xz to the tenant downloads tree (sudo)"
@@ -482,6 +484,117 @@ pi-compress-image-pidp11: $(PI_PIDP11_AUTOPROV_IMG)
 	echo "$(GREEN)→ Compressing image with xz (this may take a few minutes)...$(NC)"
 	sudo xz -f -k -6 -T0 "$(PI_PIDP11_AUTOPROV_IMG)"
 	echo "$(GREEN)✓ Compressed image: $(PI_PIDP11_AUTOPROV_IMG).xz$(NC)"
+
+
+# ------------------------------------------------------------
+# Pi stratum 1 NTP image: chrony on a GPS pulse (docs/pi-ntp.md)
+# ------------------------------------------------------------
+PI_NTP_IMAGE_VARIANT := pi-ntp
+PI_NTP_IMAGE_NAME := raspios-bookworm-$(PI_IMAGE_PLATFORM)-$(PI_NTP_IMAGE_VARIANT)
+PI_NTP_AUTOPROV_IMG := $(CURDIR)/$(PI_NTP_IMAGE_NAME).img
+
+# Full stratum 1 NTP image = base image + resize + offline config + compress
+pi-ntp: pi-bookworm-image-ntp pi-resize-image-ntp pi-ntp-config pi-compress-image-ntp
+	echo "$(GREEN)✓ Pi stratum 1 NTP image complete: $(PI_NTP_AUTOPROV_IMG).xz$(NC)"
+
+# Build base Bookworm image with a_autoprov (reuses sdr-bookworm.pkr.hcl)
+pi-bookworm-image-ntp: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE)
+	echo "$(GREEN)→ Building Pi stratum 1 NTP Bookworm image (autoprov)...$(NC)"
+	sudo podman run --rm --privileged --network=host \
+		--security-opt label=disable \
+		-v /dev:/dev \
+		-v "$(CURDIR)":/build:rw \
+		$(PI_PACKER_ARM_CONTAINER) \
+		build \
+		  -var "ssh_pubkey_local_path=/build/$(patsubst $(CURDIR)/%,%,$(PI_BOOKWORM_SSH_PUBKEY_FILE))" \
+		  -var "image_name=$(PI_NTP_IMAGE_NAME)" \
+		  packer/pi/sdr-bookworm.pkr.hcl
+	echo "$(GREEN)✓ Base Bookworm image ready: $(PI_NTP_AUTOPROV_IMG)$(NC)"
+
+# Resize root partition to fill 8G image
+pi-resize-image-ntp: $(PI_NTP_AUTOPROV_IMG)
+	echo "$(GREEN)→ Expanding image file to 8G...$(NC)"
+	sudo truncate -s 8G "$(PI_NTP_AUTOPROV_IMG)"
+	echo "$(GREEN)→ Resizing root partition to fill image...$(NC)"
+	LOOPDEV="$$(sudo losetup --find --partscan --show "$(PI_NTP_AUTOPROV_IMG)")"
+	trap 'sudo losetup -d "$$LOOPDEV" 2>/dev/null || true' EXIT
+	sudo partprobe "$$LOOPDEV"
+	sudo udevadm settle
+	: "Expand partition 2 to fill available space"
+	sudo growpart "$$LOOPDEV" 2
+	: "Expand ext4 filesystem"
+	sudo e2fsck -f -y "$${LOOPDEV}p2" || true
+	sudo resize2fs "$${LOOPDEV}p2"
+	echo "$(GREEN)✓ Root partition resized to ~7G$(NC)"
+
+# Offline configuration step (Ansible against mounted image)
+pi-ntp-config: $(PI_NTP_AUTOPROV_IMG)
+	echo "$(GREEN)→ Applying stratum 1 NTP config to Bookworm image (offline Ansible)...$(NC)"
+
+	: "Paths based on repo layout"
+	PLAYBOOK="$(CURDIR)/ansible/playbooks/pi-ntp-config.yml"
+	INVENTORY="$(CURDIR)/ansible/inventories/local.yml"
+
+	[[ -f "$$PLAYBOOK" ]]  || { echo "$(RED)✗ Missing playbook: $$PLAYBOOK$(NC)"; exit 1; }
+	[[ -f "$$INVENTORY" ]] || { echo "$(RED)✗ Missing inventory: $$INVENTORY$(NC)"; exit 1; }
+
+	: "Pre-clean any leftover mounts from a prior failed run"
+	sudo umount -R "$(PI_BOOKWORM_MNT)" 2>/dev/null || true
+	sudo mkdir -p "$(PI_BOOKWORM_MNT)"
+
+	: "Attach loop device with partition scanning"
+	LOOPDEV="$$(sudo losetup --find --partscan --show "$(PI_NTP_AUTOPROV_IMG)")"
+	echo "$(YELLOW)→ Using $$LOOPDEV$(NC)"
+
+	: "Always clean up mounts + loop device (even if ansible fails)"
+	trap 'sudo umount -R "$(PI_BOOKWORM_MNT)" 2>/dev/null || true; sudo losetup -d "$$LOOPDEV" 2>/dev/null || true' EXIT
+
+	: "Race fix: force kernel/udev to (re)create loop partition nodes"
+	sudo partprobe "$$LOOPDEV" 2>/dev/null || true
+	sudo partx -u "$$LOOPDEV" 2>/dev/null || true
+	sudo udevadm settle || true
+
+	: "Wait briefly for /dev/loopXp1 and /dev/loopXp2 to exist"
+	for i in {1..10}; do
+		if [[ -b "$${LOOPDEV}p1" && -b "$${LOOPDEV}p2" ]]; then break; fi
+		sleep 0.2
+	done
+
+	: "Hard fail if the partition nodes still aren't present"
+	if [[ ! -b "$${LOOPDEV}p1" || ! -b "$${LOOPDEV}p2" ]]; then
+		echo "$(RED)✗ Loop partition nodes not present: $${LOOPDEV}p1 / $${LOOPDEV}p2$(NC)"
+		ls -l "$$LOOPDEV" || true
+		ls -l "$${LOOPDEV}p"* 2>/dev/null || true
+		lsblk "$$LOOPDEV" || true
+		exit 1
+	fi
+
+	: "Mount root + boot"
+	sudo mount "$${LOOPDEV}p2" "$(PI_BOOKWORM_MNT)"
+	sudo mkdir -p "$(PI_BOOKWORM_MNT)/boot"
+	sudo mount "$${LOOPDEV}p1" "$(PI_BOOKWORM_MNT)/boot"
+
+	: "Minimal mounts needed for chroot operations"
+	sudo mount --bind /dev  "$(PI_BOOKWORM_MNT)/dev"
+	sudo mount -t proc proc "$(PI_BOOKWORM_MNT)/proc"
+	sudo mount -t sysfs sys  "$(PI_BOOKWORM_MNT)/sys"
+
+	: "Ensure qemu usermode is present inside the image for any chroot execution"
+	sudo install -m 0755 /usr/bin/qemu-aarch64-static "$(PI_BOOKWORM_MNT)/usr/bin/qemu-aarch64-static"
+
+	: "Run offline Ansible (fails hard on errors)"
+	sudo ansible-playbook \
+	  -i "$$INVENTORY" \
+	  "$$PLAYBOOK" \
+	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) apt_dl_limit=$(APT_DL_LIMIT)"
+
+	echo "$(GREEN)✓ stratum 1 NTP config applied$(NC)"
+
+# Compress stratum 1 NTP image for distribution
+pi-compress-image-ntp: $(PI_NTP_AUTOPROV_IMG)
+	echo "$(GREEN)→ Compressing image with xz (this may take a few minutes)...$(NC)"
+	sudo xz -f -k -6 -T0 "$(PI_NTP_AUTOPROV_IMG)"
+	echo "$(GREEN)✓ Compressed image: $(PI_NTP_AUTOPROV_IMG).xz$(NC)"
 
 # ------------------------------------------------------------
 # Pi take-home backend image Build
