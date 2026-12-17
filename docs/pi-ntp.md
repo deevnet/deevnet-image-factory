@@ -38,8 +38,11 @@ All 3.3 V logic: no level shifting.
 ## Build Process
 
 ```bash
-make pi-ntp
+make pi-ntp PI_NTP_HOSTNAME=dv02rpi004p01
 ```
+
+`PI_NTP_HOSTNAME` is the Pi's inventory name, written to `/etc/hostname` and `/etc/hosts`. Left
+empty, the image keeps Raspberry Pi OS's default, `raspberrypi`.
 
 1. **pi-bookworm-image-ntp**: base Bookworm image with the automation user (shared Packer step)
 2. **pi-resize-image-ntp**: expand the image to 8 GB
