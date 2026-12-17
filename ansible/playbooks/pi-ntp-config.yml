@@ -34,6 +34,9 @@
     # apt across the core router, throttled (KB/s; 0 = no limit). INC-0005.
     ntp_apt_dl_limit: "{{ apt_dl_limit | default(0) }}"
 
+    # The Pi's hostname (PI_NTP_HOSTNAME); empty keeps the OS default.
+    ntp_hostname: "{{ pi_hostname | default('', true) | trim }}"
+
     # GPIO the GPS's PPS pin is wired to.
     ntp_pps_gpio: 18
 
@@ -96,6 +99,27 @@
           Build Date: {{ ansible_date_time.iso8601 }}
           Ansible Version: {{ ansible_version.full }}
         mode: "0644"
+
+    - name: Check the hostname is a valid single label
+      ansible.builtin.assert:
+        that: ntp_hostname is match('^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$')
+        fail_msg: "PI_NTP_HOSTNAME must be one lowercase label, such as dv02rpi004p01: got '{{ ntp_hostname }}'"
+        quiet: true
+      when: ntp_hostname | length > 0
+
+    - name: Set the hostname
+      ansible.builtin.copy:
+        dest: "{{ chroot_root }}/etc/hostname"
+        content: "{{ ntp_hostname }}\n"
+        mode: "0644"
+      when: ntp_hostname | length > 0
+
+    - name: Point 127.0.1.1 at the hostname
+      ansible.builtin.lineinfile:
+        path: "{{ chroot_root }}/etc/hosts"
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1\t{{ ntp_hostname }}"
+      when: ntp_hostname | length > 0
 
     # ------------------------------------------------------------
     # SSH on first boot (same as the other Pi images)

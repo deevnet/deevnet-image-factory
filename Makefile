@@ -490,6 +490,10 @@ pi-compress-image-pidp11: $(PI_PIDP11_AUTOPROV_IMG)
 # Pi stratum 1 NTP image: chrony on a GPS pulse (docs/pi-ntp.md)
 # ------------------------------------------------------------
 PI_NTP_IMAGE_VARIANT := pi-ntp
+# The Pi's hostname, written into the image. Empty keeps Raspberry Pi OS's
+# default (raspberrypi). Give the inventory name at build time:
+#   make pi-ntp PI_NTP_HOSTNAME=dv02rpi004p01
+PI_NTP_HOSTNAME ?=
 PI_NTP_IMAGE_NAME := raspios-bookworm-$(PI_IMAGE_PLATFORM)-$(PI_NTP_IMAGE_VARIANT)
 PI_NTP_AUTOPROV_IMG := $(CURDIR)/$(PI_NTP_IMAGE_NAME).img
 
@@ -586,7 +590,7 @@ pi-ntp-config: $(PI_NTP_AUTOPROV_IMG)
 	sudo ansible-playbook \
 	  -i "$$INVENTORY" \
 	  "$$PLAYBOOK" \
-	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) apt_dl_limit=$(APT_DL_LIMIT)"
+	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) apt_dl_limit=$(APT_DL_LIMIT) pi_hostname=$(PI_NTP_HOSTNAME)"
 
 	echo "$(GREEN)✓ stratum 1 NTP config applied$(NC)"
 
