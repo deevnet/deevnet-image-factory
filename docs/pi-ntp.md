@@ -67,7 +67,7 @@ Registry.
 `/etc/chrony/conf.d/gps-pps.conf`:
 
 ```
-refclock SHM 0 refid NMEA offset 0.3 delay 0.2 noselect
+refclock SHM 0 refid NMEA offset 0.223 delay 0.2 noselect
 refclock PPS /dev/pps0 lock NMEA refid PPS prefer
 makestep 1 3
 rtcsync
@@ -79,9 +79,11 @@ allow 192.168.0.0/16
 `/etc/chrony/sources.d/nist.sources`: the four NIST servers, as fallback and for the time at boot
 (a Pi has no RTC). The distribution's `pool` line is commented out.
 
-**Tune the NMEA offset** after a day running: `chronyc sourcestats` shows NMEA's offset against
-PPS. Set `ntp_nmea_offset` in the playbook to the measured value. chrony needs it within half a
-second to number the pulses.
+**The NMEA offset** is 0.223 s, measured on the Adafruit Ultimate GPS (2026-12-17: NMEA's offset
+in `chronyc sourcestats` every 5 minutes for two hours). For another GPS, or to re-check: the new
+offset is the current one plus NMEA's median offset in `chronyc sourcestats` (0.3 s and −77 ms gave
+0.223 s); NMEA should then read within a few ms. chrony needs it within half a second to number
+the pulses.
 
 ## First Boot Checks
 
