@@ -40,10 +40,11 @@
     # GPIO the GPS's PPS pin is wired to.
     ntp_pps_gpio: 18
 
-    # Estimated delay of the GPS's NMEA time after the second it names, seconds.
-    # chrony needs it within half a second to number the PPS pulses; tune it from
-    # `chronyc sourcestats` (NMEA vs PPS) after a day and set the measured value.
-    ntp_nmea_offset: 0.3
+    # Delay of the GPS's NMEA time after the second it names, seconds. chrony
+    # needs it within half a second to number the PPS pulses. Measured on the
+    # Adafruit Ultimate GPS (MTK3339, 9600 baud): 0.20-0.24 s, median 0.223 s over
+    # two hours (2026-12-17, chronyc sourcestats NMEA vs PPS every 5 min).
+    ntp_nmea_offset: 0.223
 
     # Who may ask this server for time: private addresses only.
     ntp_allow:
@@ -282,5 +283,5 @@
         msg:
           - "Image: {{ image_name }}"
           - "PPS on GPIO{{ ntp_pps_gpio }} -> /dev/pps0; GPS on /dev/ttyAMA0; serial console removed"
-          - "chrony: PPS prefer, NMEA offset {{ ntp_nmea_offset }} s (tune it), NIST fallback"
+          - "chrony: PPS prefer, NMEA offset {{ ntp_nmea_offset }} s, NIST fallback"
           - "Serves: {{ ntp_allow | join(', ') }}"
