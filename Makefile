@@ -535,6 +535,10 @@ pi-resize-image-ntp: $(PI_NTP_AUTOPROV_IMG)
 pi-ntp-config: $(PI_NTP_AUTOPROV_IMG)
 	echo "$(GREEN)→ Applying stratum 1 NTP config to Bookworm image (offline Ansible)...$(NC)"
 
+	: "The console's role, from the sibling mgmt checkout, recorded by commit"
+	[[ -f "$(PI_NTP_APPLIANCE_ROLE)/defaults/main.yml" ]] || { echo "$(RED)✗ No ntp_appliance role at $(PI_NTP_APPLIANCE_ROLE)$(NC)"; exit 1; }
+	ROLE_REF="$$(git -C "$(PI_NTP_APPLIANCE_ROLE)" rev-parse --short HEAD)$$(git -C "$(PI_NTP_APPLIANCE_ROLE)" diff --quiet -- . || echo -dirty)"
+
 	: "Paths based on repo layout"
 	PLAYBOOK="$(CURDIR)/ansible/playbooks/pi-ntp-config.yml"
 	INVENTORY="$(CURDIR)/ansible/inventories/local.yml"
@@ -590,7 +594,7 @@ pi-ntp-config: $(PI_NTP_AUTOPROV_IMG)
 	sudo ansible-playbook \
 	  -i "$$INVENTORY" \
 	  "$$PLAYBOOK" \
-	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) apt_dl_limit=$(APT_DL_LIMIT) pi_hostname=$(PI_NTP_HOSTNAME)"
+	  --extra-vars "chroot_root=$(PI_BOOKWORM_MNT) apt_dl_limit=$(APT_DL_LIMIT) pi_hostname=$(PI_NTP_HOSTNAME) ntp_appliance_version=$(PI_NTP_APPLIANCE_VERSION) ntp_appliance_role=$(PI_NTP_APPLIANCE_ROLE) appliance_role_ref=$$ROLE_REF"
 
 	echo "$(GREEN)✓ stratum 1 NTP config applied$(NC)"
 
@@ -1243,6 +1247,11 @@ PI_PKI_IMAGE_NAME := raspios-bookworm-$(PI_IMAGE_PLATFORM)-pki
 PI_PKI_IMG        := $(CURDIR)/$(PI_PKI_IMAGE_NAME).img
 PI_PKI_MNT        := /mnt/pi-pki-image
 PI_PKI_TOOLS      := $(abspath $(CURDIR)/../ansible-collection-deevnet.mgmt/scripts/pki)
+# The NTP appliance's console (ADR-0059): the release to install, staged on
+# the Builder by `make stage` in deevnet-ntp-appliance, and the mgmt
+# collection's role whose unit templates the image renders.
+PI_NTP_APPLIANCE_VERSION ?= v0.1.0
+PI_NTP_APPLIANCE_ROLE    := $(abspath $(CURDIR)/../ansible-collection-deevnet.mgmt/roles/ntp_appliance)
 PI_PKI_PUBLISH    := /srv/deevnet-http/pi-images/pki
 
 pi-pki: check-loop-devices pi-pki-image pi-pki-config pi-pki-compress
