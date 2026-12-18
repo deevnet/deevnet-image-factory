@@ -66,7 +66,7 @@ Registry.
 |---|---|
 | `enable_uart=1` | UART on for the GPS |
 | `dtoverlay=disable-bt` | Gives the full PL011 UART (`ttyAMA0`) to the GPS instead of Bluetooth |
-| `dtoverlay=pps-gpio,gpiopin=18` | The PPS edge on GPIO18 as `/dev/pps0` |
+| `dtoverlay=pps-gpio,gpiopin=18,pull=down` | The PPS edge on GPIO18 as `/dev/pps0`. The pull-down keeps a wire loose at the GPS end from floating: left dangling, it picks up mains hum, and chrony keeps that noise selected as the pulse. The Pi's pull-down is weak, so the console also counts the edges and turns red on noise |
 | `cmdline.txt`: no `console=serial0,…` | The GPS owns the UART; no login console on it |
 
 ## chrony

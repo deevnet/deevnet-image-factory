@@ -1250,7 +1250,7 @@ PI_PKI_TOOLS      := $(abspath $(CURDIR)/../ansible-collection-deevnet.mgmt/scri
 # The NTP appliance's console (ADR-0059): the release to install, staged on
 # the Builder by `make stage` in deevnet-ntp-appliance, and the mgmt
 # collection's role whose unit templates the image renders.
-PI_NTP_APPLIANCE_VERSION ?= v0.1.0
+PI_NTP_APPLIANCE_VERSION ?= v0.2.0
 PI_NTP_APPLIANCE_ROLE    := $(abspath $(CURDIR)/../ansible-collection-deevnet.mgmt/roles/ntp_appliance)
 PI_PKI_PUBLISH    := /srv/deevnet-http/pi-images/pki
 
