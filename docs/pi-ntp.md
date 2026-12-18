@@ -16,6 +16,9 @@ The `pi-ntp` target builds a Raspberry Pi OS Bookworm (arm64) image with:
 - `gpsd` reading the GPS's NMEA sentences from the UART into shared memory
 - `chrony` with the PPS as its reference, the NMEA time only numbering the seconds, NIST as fallback
 - NTP served to private addresses (10/8, 172.16/12, 192.168/16)
+- The console, [`deevnet-ntp-appliance`](https://github.com/deevnet/deevnet-ntp-appliance)
+  (ADR-0059): a read-only HTTPS page and API with 30 days of the server's history. It starts once
+  `certs.yml` has given it its site certificate; the card carries none
 
 The same card works in any Pi 3 or 4, so moving the server to a cheaper Pi is a card swap.
 
@@ -47,7 +50,11 @@ empty, the image keeps Raspberry Pi OS's default, `raspberrypi`.
 1. **pi-bookworm-image-ntp**: base Bookworm image with the automation user (shared Packer step)
 2. **pi-resize-image-ntp**: expand the image to 8 GB
 3. **pi-ntp-config**: `ansible/playbooks/pi-ntp-config.yml` against the mounted image (offline
-   chroot); apt throttled across the core router (`APT_DL_LIMIT`, INC-0005)
+   chroot); apt throttled across the core router (`APT_DL_LIMIT`, INC-0005). It also installs the console:
+   release `PI_NTP_APPLIANCE_VERSION`, which must be staged on the Builder first
+   (`make -C ../deevnet-ntp-appliance stage VERSION=<it>`) and matches its published sha256,
+   with the units rendered from the mgmt collection's `ntp_appliance` role in the sibling checkout
+   (its commit is recorded in the build output), so the image and the role install the same thing
 4. **pi-compress-image-ntp**: compress with xz
 
 Output: `raspios-bookworm-mobile-pi-ntp.img.xz`. Write it to a card registered in the MicroSD
@@ -96,6 +103,12 @@ chronyc tracking           # stratum 1, reference PPS, RMS offset a few µs afte
 ```
 
 From another host: `chronyd -Q 'server <pi-address> iburst'` answers, stratum 1.
+
+The console waits for its certificate. From the Builder, with the host in the inventory's
+`ntp_appliances` group, `ansible-playbook playbooks/certs.yml --limit <host>` in the mgmt
+collection issues it, and the console then answers at `https://stratum1.<site>.deevnet.net`.
+A newer console is installed by the mgmt collection's `site.yml` (`--tags ntp-appliance`), with
+no reflash.
 
 **If the GPS is lost** (antenna unplugged, no fix): PPS stops, chrony falls back to NIST and
 serves stratum 2. It returns to PPS by itself once the fix is back.

@@ -52,6 +52,12 @@
       - 172.16.0.0/12
       - 192.168.0.0/16
 
+    # The console (ADR-0059): ntp_appliance_version (the release) and
+    # ntp_appliance_role (the mgmt collection's role, whose templates and
+    # settings the image uses) come as extra vars from the Makefile
+    # (PI_NTP_APPLIANCE_*), so they outrank the role's own defaults.
+    ntp_appliance_role_ref: "{{ appliance_role_ref | default('unknown', true) }}"
+
     # Fallback, and the time at boot before the GPS has a fix.
     ntp_fallback_servers:
       - time-a-g.nist.gov
@@ -66,6 +72,13 @@
           - chroot_root is defined
           - chroot_root | length > 1
         fail_msg: 'chroot_root must be set (e.g. --extra-vars "chroot_root=/mnt/pi-bookworm-image")'
+
+    - name: Assert the console's release and role are given
+      ansible.builtin.assert:
+        that:
+          - ntp_appliance_version | default('') is match('^v[0-9]+[.][0-9]+[.][0-9]+$')
+          - ntp_appliance_role | default('') | length > 0
+        fail_msg: 'ntp_appliance_version (vX.Y.Z) and ntp_appliance_role (path to deevnet.mgmt roles/ntp_appliance) must be set'
 
     - name: Look for the mounted root filesystem
       ansible.builtin.stat:
@@ -278,6 +291,91 @@
           server {{ s }}
           {% endfor %}
 
+    # ------------------------------------------------------------
+    # The console, deevnet-ntp-appliance (ADR-0059). The release staged on
+    # the Builder, checked against the sha256 CI published; the units are the
+    # mgmt collection's ntp_appliance role's own templates, so the image and
+    # the role install the same thing. It starts once certs.yml has given it
+    # its site certificate: there is none on the card.
+    # ------------------------------------------------------------
+    - name: Read the ntp_appliance role's settings
+      ansible.builtin.include_vars:
+        file: "{{ ntp_appliance_role }}/defaults/main.yml"
+
+    - name: Look for the staged release
+      ansible.builtin.stat:
+        path: "{{ ntp_appliance_stage_dir }}/{{ ntp_appliance_file }}"
+        checksum_algorithm: sha256
+      register: ntp_appliance_staged
+
+    - name: Check the release against its published sha256
+      ansible.builtin.assert:
+        that:
+          - ntp_appliance_staged.stat.exists
+          - ntp_appliance_staged.stat.checksum == lookup('file', ntp_appliance_stage_dir ~ '/' ~ ntp_appliance_file ~ '.sha256').split()[0]
+        fail_msg: >-
+          {{ ntp_appliance_file }} is missing or does not match its sha256. Stage it:
+          make -C ../deevnet-ntp-appliance stage VERSION={{ ntp_appliance_version }}
+        quiet: true
+
+    - name: Look for the console's user
+      ansible.builtin.command:
+        cmd: "chroot {{ chroot_root }} getent passwd {{ ntp_appliance_user }}"
+      register: ntp_appliance_user_found
+      changed_when: false
+      failed_when: false
+
+    - name: Create the console's user
+      ansible.builtin.command:
+        cmd: >-
+          chroot {{ chroot_root }} useradd --system --no-create-home
+          --home-dir {{ ntp_appliance_state_dir }} --shell /usr/sbin/nologin {{ ntp_appliance_user }}
+      when: ntp_appliance_user_found.rc != 0
+      changed_when: true
+
+    - name: Install the console
+      ansible.builtin.copy:
+        src: "{{ ntp_appliance_stage_dir }}/{{ ntp_appliance_file }}"
+        dest: "{{ chroot_root }}{{ ntp_appliance_bin }}"
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Create the certificate directory (empty until certs.yml)
+      ansible.builtin.file:
+        path: "{{ chroot_root }}{{ ntp_appliance_tls_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: Install the client list's runtime directory
+      ansible.builtin.copy:
+        dest: "{{ chroot_root }}/etc/tmpfiles.d/deevnet-ntp-appliance.conf"
+        content: |
+          # Managed by deevnet.mgmt ntp_appliance (ADR-0059)
+          d {{ ntp_appliance_clients_dir }} 0755 root root -
+        owner: root
+        group: root
+        mode: "0644"
+
+    - name: Install the units, from the role's templates
+      ansible.builtin.template:
+        src: "{{ ntp_appliance_role }}/templates/{{ item }}.j2"
+        dest: "{{ chroot_root }}/etc/systemd/system/{{ item }}"
+        owner: root
+        group: root
+        mode: "0644"
+      loop:
+        - deevnet-ntp-appliance.service
+        - deevnet-ntp-appliance-clients.service
+        - deevnet-ntp-appliance-clients.timer
+
+    - name: Enable the console and the client list's timer
+      ansible.builtin.command:
+        cmd: "chroot {{ chroot_root }} systemctl enable deevnet-ntp-appliance.service deevnet-ntp-appliance-clients.timer"
+      changed_when: true
+
     - name: Show what was configured
       ansible.builtin.debug:
         msg:
@@ -285,3 +383,4 @@
           - "PPS on GPIO{{ ntp_pps_gpio }} -> /dev/pps0; GPS on /dev/ttyAMA0; serial console removed"
           - "chrony: PPS prefer, NMEA offset {{ ntp_nmea_offset }} s, NIST fallback"
           - "Serves: {{ ntp_allow | join(', ') }}"
+          - "Console: {{ ntp_appliance_file }} (role at {{ ntp_appliance_role_ref }}); starts after certs.yml"
