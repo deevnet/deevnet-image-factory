@@ -177,8 +177,9 @@
           enable_uart=1
           dtoverlay=disable-bt
 
-          # The GPS's pulse-per-second on GPIO{{ ntp_pps_gpio }} -> /dev/pps0
-          dtoverlay=pps-gpio,gpiopin={{ ntp_pps_gpio }}
+          # The GPS's pulse-per-second on GPIO{{ ntp_pps_gpio }} -> /dev/pps0. Pulled down,
+          # so a wire loose at the GPS end reads low rather than floating on mains hum
+          dtoverlay=pps-gpio,gpiopin={{ ntp_pps_gpio }},pull=down
 
     - name: Read the kernel command line
       ansible.builtin.slurp:
