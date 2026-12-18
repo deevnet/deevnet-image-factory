@@ -270,8 +270,14 @@
           # Managed by pi-ntp-config.yml
           # NMEA from gpsd: numbers the seconds only, never selected on its own.
           refclock SHM 0 refid NMEA offset {{ ntp_nmea_offset }} delay 0.2 noselect
-          # The kernel-timestamped pulse: the reference.
-          refclock PPS /dev/pps0 lock NMEA refid PPS prefer
+          # The kernel-timestamped pulse: the reference. Not 'prefer': chrony
+          # would keep a preferred pulse selected for weeks after it stopped,
+          # coasting, and never fall back to NIST.
+          refclock PPS /dev/pps0 lock NMEA refid PPS
+
+          # How far the Pi's crystal may wander unwatched: a pulse that stops
+          # is coasted on for about 70 minutes (measured), then NIST takes over.
+          maxclockerror 10
 
           # Step at boot (no RTC on a Pi), then only slew.
           makestep 1 3

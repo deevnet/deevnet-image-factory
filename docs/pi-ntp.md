@@ -75,7 +75,8 @@ Registry.
 
 ```
 refclock SHM 0 refid NMEA offset 0.223 delay 0.2 noselect
-refclock PPS /dev/pps0 lock NMEA refid PPS prefer
+refclock PPS /dev/pps0 lock NMEA refid PPS
+maxclockerror 10
 makestep 1 3
 rtcsync
 allow 10.0.0.0/8
@@ -85,6 +86,17 @@ allow 192.168.0.0/16
 
 `/etc/chrony/sources.d/nist.sources`: the four NIST servers, as fallback and for the time at boot
 (a Pi has no RTC). The distribution's `pool` line is commented out.
+
+**The pulse is not `prefer`.** chrony keeps a preferred source selected for as long as its error
+bound stays under 3 s, and a pulse that stops grows its bound by only about 2 µs a second: it would
+coast for weeks, never falling back to NIST. Without `prefer`, chrony takes the source with the
+smaller bound, which is the live pulse (about 1 µs) over NIST (about 20 ms). `maxclockerror 10`
+says the Pi's crystal may wander 10 ppm unwatched, so a stopped pulse's bound grows about 20 µs a
+second (measured: about 10 µs), and NIST takes over after about 70 minutes: 72 measured on
+2026-12-18, with gpsd stopped. The coasting clock was then 0.11 ms from NIST, so for that hour it
+kept better time than NIST over the internet would have. A larger `maxclockerror` would fall back
+sooner, but would advertise a larger error to every client all the time. The console turns red
+within a minute either way.
 
 **The NMEA offset** is 0.223 s, measured on the Adafruit Ultimate GPS (2026-12-17: NMEA's offset
 in `chronyc sourcestats` every 5 minutes for two hours). For another GPS, or to re-check: the new
