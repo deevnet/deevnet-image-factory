@@ -44,7 +44,7 @@ ARTIFACT_URL := http://artifacts.mobile.deevnet.net
 # nodes, each with its own API token:
 #
 #   pve1  ->  dv02hyp001p01  (10.20.99.21)
-#   pve2  ->  dv02hyp002p02  (10.20.99.22)
+#   pve2  ->  dv02hyp004p01  (10.20.99.24)  the tenant hypervisor (CHG-0129)
 #
 # pve1/pve2 here are slot names for the first and second hypervisor, not node
 # names: since ADR-0008 the node name is the inventory name (see PVE*_NODE).
@@ -64,8 +64,10 @@ export DEEVNET_INVENTORY
 # is kept so a node that ever diverges again is one variable, not a code change.
 PVE1_HOST ?= dv02hyp001p01
 PVE1_NODE ?= dv02hyp001p01
-PVE2_HOST ?= dv02hyp002p02
-PVE2_NODE ?= dv02hyp002p02
+# pve2 is the tenant hypervisor's slot: dv02hyp004p01 since CHG-0129, when the
+# tenants left dv02hyp002p02.
+PVE2_HOST ?= dv02hyp004p01
+PVE2_NODE ?= dv02hyp004p01
 
 # VM disk storage. The two nodes do NOT expose the same pools, so the Packer
 # default (local-lvm-big-thin, which only exists on hyp001) is overridden per node.
@@ -73,7 +75,7 @@ PVE2_NODE ?= dv02hyp002p02
 # fedora.pkr.hcl); clones grow it at first boot, and workload data belongs on a
 # separate data disk, not on a bigger template.
 #   dv02hyp001p01  local-lvm-big-thin  1100G
-#   dv02hyp002p02  local-lvm            348G
+#   dv02hyp004p01  local-lvm            500G  (NVMe; hypervisor storage standard)
 PVE1_STORAGE_POOL ?= local-lvm-big-thin
 PVE2_STORAGE_POOL ?= local-lvm
 
