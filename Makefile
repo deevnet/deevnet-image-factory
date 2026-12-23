@@ -55,7 +55,7 @@ ARTIFACT_URL := http://artifacts.mobile.deevnet.net
 # Source: the hypervisor's host_vars in the inventory vault, the authoritative
 # copy. Builds do not read OpenBao, which is sealed outside work sessions
 # (CHG-0037). Set ANSIBLE_VAULT_PASSWORD_FILE, or answer the prompt.
-DEEVNET_INVENTORY ?= $(CURDIR)/../ansible-inventory-deevnet/mobile
+DEEVNET_INVENTORY ?= $(CURDIR)/../ansible-inventory-deevnet.mobile/mobile
 PVE_CREDS         := $(CURDIR)/scripts/pve-creds
 export DEEVNET_INVENTORY
 

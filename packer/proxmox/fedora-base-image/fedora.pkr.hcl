@@ -32,7 +32,7 @@ variable "proxmox_node" {
 # --- Fedora Release ---
 # Bumping a release is a two-line change here (or pass a *.pkrvars.hcl file).
 # Keep these in sync with deevnet_fedora_current in the Deevnet inventory
-# (ansible-inventory-deevnet/mobile/group_vars/all/main.yml).
+# (ansible-inventory-deevnet.mobile/mobile/group_vars/all/main.yml).
 variable "fedora_release" {
   type    = string
   default = "44"
@@ -98,7 +98,7 @@ variable "build_nameserver" {
 # the API, the broker and the log store, all of which serve chains to it.
 variable "site_root_ca_file" {
   type    = string
-  default = "../../../../ansible-inventory-deevnet/pki/deevnet-root-ca.pem"
+  default = "../../../../ansible-inventory-deevnet.mobile/pki/deevnet-root-ca.pem"
 }
 
 variable "iso_storage_pool" {
