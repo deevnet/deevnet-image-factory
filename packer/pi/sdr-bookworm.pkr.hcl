@@ -10,6 +10,13 @@ variable "ssh_pubkey_local_path" {
   default = "/build/build/keys/a_autoprov_rsa.pub"
 }
 
+# The work-session key's authorized_keys line (ADR-0060 §2), also fetched by
+# the Makefile from the artifact server. Empty when none is published.
+variable "session_key_local_path" {
+  type    = string
+  default = "/build/build/keys/deevnet_session.authorized_keys"
+}
+
 # Image name (without extension) - passed from Makefile for dynamic naming
 variable "image_name" {
   type    = string
@@ -64,6 +71,11 @@ build {
     destination = "/tmp/a_autoprov_rsa.pub"
   }
 
+  provisioner "file" {
+    source      = var.session_key_local_path
+    destination = "/tmp/deevnet_session.authorized_keys"
+  }
+
   # --- Provision autoprov user (no network needed inside chroot) ---
   provisioner "shell" {
     inline = [
@@ -71,6 +83,8 @@ build {
       "if ! id a_autoprov >/dev/null 2>&1; then useradd -m -s /bin/bash -G sudo,audio,video,adm,dialout,plugdev,gpio,i2c,spi a_autoprov; fi",
       "mkdir -p /home/a_autoprov/.ssh",
       "cat /tmp/a_autoprov_rsa.pub > /home/a_autoprov/.ssh/authorized_keys",
+      "cat /tmp/deevnet_session.authorized_keys >> /home/a_autoprov/.ssh/authorized_keys",
+      "rm -f /tmp/deevnet_session.authorized_keys",
       "chown -R a_autoprov:a_autoprov /home/a_autoprov/.ssh",
       "chmod 700 /home/a_autoprov/.ssh",
       "chmod 600 /home/a_autoprov/.ssh/authorized_keys",
