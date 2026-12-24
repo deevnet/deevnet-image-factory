@@ -121,6 +121,13 @@ PI_BOOKWORM_AUTOPROV_MANIFEST := $(CURDIR)/$(PI_IMAGE_NAME)-manifest.json
 PI_BOOKWORM_SSH_PUBKEY_URL  := $(ARTIFACT_URL)/keys/ssh/a_autoprov_rsa.pub
 PI_BOOKWORM_SSH_PUBKEY_FILE := $(CURDIR)/build/keys/a_autoprov_rsa.pub
 
+# The work-session key (ADR-0060 §2), one ready authorized_keys line the
+# artifact server publishes from the inventory. Fetched fresh on every build,
+# so a rotated key is never baked from a stale copy; a 404 means there is none
+# yet, and the image gets only a_autoprov's own key.
+PI_SESSION_KEY_URL  := $(ARTIFACT_URL)/keys/ssh/deevnet_session.authorized_keys
+PI_SESSION_KEY_FILE := $(CURDIR)/build/keys/deevnet_session.authorized_keys
+
 # Offline mount point for image config
 PI_BOOKWORM_MNT := /mnt/pi-bookworm-image
 
@@ -274,7 +281,7 @@ check:
 # ------------------------------------------------------------
 
 # Generic Bookworm Pi image (autoprov only)
-pi-bookworm-image: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE)
+pi-bookworm-image: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE) $(PI_SESSION_KEY_FILE)
 	echo "$(GREEN)→ Building generic Pi Bookworm image (autoprov)...$(NC)"
 	sudo podman run --rm --privileged --network=host \
 		--security-opt label=disable \
@@ -389,7 +396,7 @@ pi-pidp11: pi-bookworm-image-pidp11 pi-resize-image-pidp11 pi-pidp11-config pi-c
 	echo "$(GREEN)✓ Pi PiDP-11 image complete: $(PI_PIDP11_AUTOPROV_IMG).xz$(NC)"
 
 # Build base Bookworm image with a_autoprov (reuses sdr-bookworm.pkr.hcl)
-pi-bookworm-image-pidp11: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE)
+pi-bookworm-image-pidp11: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE) $(PI_SESSION_KEY_FILE)
 	echo "$(GREEN)→ Building Pi PiDP-11 Bookworm image (autoprov)...$(NC)"
 	sudo podman run --rm --privileged --network=host \
 		--security-opt label=disable \
@@ -504,7 +511,7 @@ pi-ntp: pi-bookworm-image-ntp pi-resize-image-ntp pi-ntp-config pi-compress-imag
 	echo "$(GREEN)✓ Pi stratum 1 NTP image complete: $(PI_NTP_AUTOPROV_IMG).xz$(NC)"
 
 # Build base Bookworm image with a_autoprov (reuses sdr-bookworm.pkr.hcl)
-pi-bookworm-image-ntp: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE)
+pi-bookworm-image-ntp: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE) $(PI_SESSION_KEY_FILE)
 	echo "$(GREEN)→ Building Pi stratum 1 NTP Bookworm image (autoprov)...$(NC)"
 	sudo podman run --rm --privileged --network=host \
 		--security-opt label=disable \
@@ -791,7 +798,7 @@ pi-backend-inputs:
 
 # Build base Bookworm image (reuses sdr-bookworm.pkr.hcl). The a_autoprov user
 # it adds is removed again by pi-backend-config.
-pi-bookworm-image-backend: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE)
+pi-bookworm-image-backend: check-loop-devices $(PI_BOOKWORM_IMAGE_ZIP) $(PI_BOOKWORM_SSH_PUBKEY_FILE) $(PI_SESSION_KEY_FILE)
 	echo "$(GREEN)→ Building Pi backend Bookworm image...$(NC)"
 	sudo podman run --rm --privileged --network=host \
 		--security-opt label=disable \
@@ -1236,6 +1243,17 @@ $(PI_BOOKWORM_SSH_PUBKEY_FILE):
 	test -s "$@"
 	echo "$(GREEN)✓ SSH public key ready$(NC)"
 
+# Fetch the work-session key's authorized_keys line (phony: always fresh)
+.PHONY: $(PI_SESSION_KEY_FILE)
+$(PI_SESSION_KEY_FILE):
+	mkdir -p "$(dir $@)"
+	code=$$(curl -sS -o "$@.tmp" -w '%{http_code}' "$(PI_SESSION_KEY_URL)")
+	case "$$code" in
+	  200) mv "$@.tmp" "$@"; echo "$(GREEN)✓ Work-session key ready$(NC)" ;;
+	  404) rm -f "$@.tmp"; : > "$@"; echo "$(YELLOW)→ No work-session key published; the image gets a_autoprov's key only$(NC)" ;;
+	  *)   rm -f "$@.tmp"; echo "$(RED)✗ Fetching the work-session key: HTTP $$code$(NC)"; exit 1 ;;
+	esac
+
 # Zip base image (archiver only supports zip)
 # ---------------------------------------------------------------------------
 # pi-pki: the offline CA ceremony machine (Raspberry Pi 4; runbook Root of Trust)
@@ -1531,6 +1549,7 @@ clean:
 	rm -f packer/pi/*-manifest.json
 	rm -f "$(PI_BOOKWORM_AUTOPROV_IMG)" "$(PI_BOOKWORM_AUTOPROV_IMG).xz" "$(PI_BOOKWORM_AUTOPROV_MANIFEST)"
 	rm -f "$(PI_BOOKWORM_SSH_PUBKEY_FILE)"
+	rm -f "$(PI_SESSION_KEY_FILE)"
 
 # ------------------------------------------------------------
 # Dependency check

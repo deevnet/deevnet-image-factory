@@ -100,6 +100,15 @@ curl --connect-timeout 5 --max-time 15 -fsSL \
   "http://artifacts.mobile.deevnet.net/keys/ssh/a_autoprov_rsa.pub" \
   -o /home/a_autoprov/.ssh/authorized_keys || true
 
+# The work-session key beside it (ADR-0060 §2), if one is published: a 404
+# means there is none yet, and `make session-key` adds it later either way.
+if curl --connect-timeout 5 --max-time 15 -fsSL \
+  "http://artifacts.mobile.deevnet.net/keys/ssh/deevnet_session.authorized_keys" \
+  -o /tmp/deevnet_session.authorized_keys; then
+  cat /tmp/deevnet_session.authorized_keys >> /home/a_autoprov/.ssh/authorized_keys
+fi
+rm -f /tmp/deevnet_session.authorized_keys
+
 # Enforce perms/ownership
 chmod 0600 /home/a_autoprov/.ssh/authorized_keys || true
 chown -R a_autoprov:a_autoprov /home/a_autoprov/.ssh
